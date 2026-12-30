@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-10-21T20:25:38.858Z",
+  "updatedAt": "2026-12-30T02:48:06.782Z",
   "posts": {
     "1": {
       "post": 1,
@@ -11,7 +11,7 @@
     },
     "2": {
       "post": 2,
-      "stage": "approved",
+      "stage": "published",
       "title": "The Back-of-Store Trap",
       "pillar": "Supermarket Secrets",
       "provenance": "converted-from-notion-script",

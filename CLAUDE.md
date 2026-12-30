@@ -4,7 +4,7 @@ You are working on the **fond Carousel Engine**: a renderer that turns a JSON sp
 publishable Instagram (4:5) and TikTok (9:16) carousel images and **proves they are
 on-brand mechanically**, not by anyone eyeballing them. Owner: Adi, solo high-school
 founder. fond is a **pre-launch** iOS app that reduces household food waste; the
-Instagram account @getfond is faceless and value-first.
+Instagram account (`fond._.appboss`; slides print @getfond) is faceless and value-first.
 
 **Why this repo exists:** six weeks of weekly briefs grew the script queue while posts
 actually designed stayed flat. Rendering was the bottleneck and nobody drained it. This repo
@@ -16,7 +16,7 @@ of draining it, you are working on the wrong thing.
 CLAUDE.md (this), then WEEKLY.md (Adi's ritual). Before choosing work:
 `docs/AUTONOMOUS-ARCHITECTURE.md` (the loop), `docs/BACKLOG.md`. Before touching publishing:
 `docs/HANDOFF.md`. Scheduling and measuring: `docs/META-SCHEDULING-AGENT.md`,
-`docs/META-INSIGHTS-AGENT.md`. Growth plan: `docs/GROWTH-WAVES-PLAN.md`. Refinery lane:
+`docs/META-INSIGHTS-AGENT.md`, `docs/CLOSING-THE-LOOP.md`. Growth plan: `docs/GROWTH-WAVES-PLAN.md`. Refinery lane:
 `docs/CAROUSEL-REFINERY-PLAN.md`. Colour: `docs/CONTRAST-AUDIT.md`. Action:
 `docs/GITHUB-SETUP.md`. Other docs are dated history; `docs/archive/` is superseded.
 
@@ -78,7 +78,7 @@ Each invariant stays in force for its original scope.
 
 ```bash
 npm run test:all     # = npm test (24 gates catch their own failures) + test:autonomy (53+)
-                     #   + test:fidelity (26) + test:package (10)
+                     #   + test:fidelity (26) + test:package (10) + test:learn (11) + test:loop (18)
 ./run.sh specs/fixtures/post-9005.json   # all 5 diagrams + every chrome feature
 ./run.sh specs/post-49.json              # meter thread, Signal Red forbidden by its argument
 node src/render.mjs specs/post-9005.json --canvas=tiktok   # 9:16 still renders
@@ -119,10 +119,15 @@ src/render.mjs        Playwright capture, in-DOM measurement, 2x supersample
 src/normalize.mjs     spec normalisation        src/rhythm-core.mjs  layout rhythm rules
 src/fidelity.mjs      Gate 7                    src/package.mjs      per-post PUBLISH package
 src/decide.mjs        npm run decide: names the binding constraint
+src/evidence.mjs      better, worse or can't tell; every comparison goes through it
+src/results.mjs       reads private/results.csv (git-ignored: the repo is public)
+src/experiment.mjs    applies the rules in state/experiments.json
+src/lessons.mjs       numbers to sentences; logs only when an answer changes
+tools/loop.mjs        npm run loop: read, judge, log the lesson, name the next post
 tools/tap.mjs         THE entry point (npm run tap): validate, render, QA, export, reconcile
 tools/qa.py  test_gates.py  contact_sheet.py  downsample.py  contrast_audit.py
 tools/ready.mjs       builds READY-TO-POST/ (git-ignored; run tap locally to see it)
-tools/log-post.mjs    log scheduled/published and Insights numbers
+tools/log-post.mjs    log scheduled/published dates (numbers go in private/results.csv)
 tools/rhythm.mjs  refine-copy.mjs  setup-cta.mjs  critic.mjs  export-post.mjs
 specs/post-N.json     one carousel each (52 present)    briefs/  source briefs (non-empty)
 out/post-N/           slides, slides-tiktok, qa-report, measurements, contact sheet, thumbs

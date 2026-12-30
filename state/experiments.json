@@ -1,0 +1,37 @@
+{
+  "$comment": "Tests whose rules were written before any numbers existed. src/experiment.mjs applies them; do not edit rules once a test is running. status: proposed (Adi has not said yes) | running | done. Copy lives in Notion, never here.",
+  "experiments": [
+    {
+      "id": "opener-tip-vs-moment",
+      "status": "proposed",
+      "question": "Does opening on a moment people recognise beat opening on the tip?",
+      "changes": "slides 1 and 2 only",
+      "platform": "tiktok",
+      "arms": { "A": "opens on the tip", "B": "opens on a moment people recognise" },
+      "slots": [
+        { "slot": 1, "topic": "bread", "arm": "A" },
+        { "slot": 2, "topic": "leftovers", "arm": "B" },
+        { "slot": 3, "topic": "date labels", "arm": "B" },
+        { "slot": 4, "topic": "herbs", "arm": "A" },
+        { "slot": 5, "topic": "eggs", "arm": "B" },
+        { "slot": 6, "topic": "bananas", "arm": "A" }
+      ],
+      "rules": {
+        "control": "A",
+        "challenger": "B",
+        "minRatio": 2,
+        "minExtraActions": 6,
+        "minSideExposure": 600,
+        "minMedianExposure": 200,
+        "earlyStopAfter": 4,
+        "deadRate": 0.01
+      },
+      "then": {
+        "win": "Open every carousel on a recognised moment. Next test: the same opener with and without the app shown.",
+        "no-win": "Keep opening on the tip. The opener was not the problem; test one other thing next.",
+        "neither": "Stop making carousels. Make the app demo video next.",
+        "cant-tell": "Too few people saw it to learn anything about openers. Fix who sees the posts before testing content again."
+      }
+    }
+  ]
+}

@@ -11,8 +11,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ROOT } from './../src/tokens.mjs';
-import { reconcile, loadLedger, saveLedger, census, atStage, isPublishable } from './../src/state.mjs';
+import { reconcile, loadLedger, saveLedger, loadPerformance, census, atStage, isPublishable } from './../src/state.mjs';
 import { decide } from './../src/decide.mjs';
+import { isScored, platformOf } from './../src/evidence.mjs';
 
 const sh = (cmd, args) => execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const say = (s = '') => console.log(s);
@@ -120,20 +121,20 @@ if (readyLines.length) {
 }
 say('');
 
-const perf = JSON.parse(fs.readFileSync(path.join(ROOT, 'state', 'performance.json'), 'utf8'));
+const perf = loadPerformance();
 const live = Object.values(perf.posts || {});
 // Only ask for numbers once a post has been live a week. A scheduled post dated
 // in the future, or one posted yesterday, has nothing worth recording yet.
 const lagCutoff = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
-const unmeasured = live.filter((p) => p.publishedAt && p.publishedAt <= lagCutoff && !(p.reach > 0));
-const upcoming = live.filter((p) => p.publishedAt && p.publishedAt > lagCutoff && !(p.reach > 0));
-const measured = live.filter((p) => p.reach > 0).length;
+const unmeasured = live.filter((p) => p.publishedAt && p.publishedAt <= lagCutoff && !isScored(p));
+const upcoming = live.filter((p) => p.publishedAt && p.publishedAt > lagCutoff && !isScored(p));
+const measured = live.filter(isScored).length;
 if (unmeasured.length) {
-  say(`  2. LOG   ${unmeasured.length} post(s) live with no numbers. Open Instagram insights:`);
+  say(`  2. LOG   ${unmeasured.length} post(s) live with no numbers. Add a line each to private/results.csv (docs/CLOSING-THE-LOOP.md):`);
   for (const p of unmeasured) {
-    say(`       node tools/log-post.mjs ${p.post} --reach R --saves S --sends X --slide3 0.42`);
+    say(`       ${p.post ? `post-${p.post}` : p.title}  ${platformOf(p)}  live ${p.publishedAt}`);
   }
-  say('       slide3 = slide-3 reach divided by slide-1 reach, off the per-slide graph');
+  say('       then: npm run loop');
 } else if (upcoming.length) {
   say(`  2. LOG   nothing due. ${upcoming.length} scheduled or recent post(s) — numbers are due a week after each goes live:`);
   for (const p of upcoming) {
@@ -156,7 +157,7 @@ if (failed.length) {
 say('');
 say(measured < 3
   ? `  ${measured}/3 measured. Under three there is no signal, only anecdote.`
-  : `  ${measured} measured — the feedback edge is live.`);
+  : `  ${measured} measured. npm run loop says what they do and don't show.`);
 
 // The monthly read lives here rather than in a ninth scheduled task. A reminder
 // that fires inside the tool you already have open is harder to ignore than a

@@ -121,6 +121,7 @@ saveFreshness(saved);
 console.log('\nDECISION LOOP');
 t('kill criterion fires after 3 consecutive misses', () => {
   const perf = { posts: Object.fromEntries([
+    ...[70, 75, 85, 88, 92].map((saves, i) => [String(11 + i), { post: 11 + i, reach: 1000, saves, sends: 30, format: 'good', publishedAt: `2026-07-0${i + 1}` }]),
     ['1', { post: 1, reach: 1000, saves: 90, sends: 40, format: 'good', publishedAt: '2026-08-01' }],
     ['2', { post: 2, reach: 1000, saves: 80, sends: 35, format: 'good', publishedAt: '2026-08-03' }],
     ['3', { post: 3, reach: 1000, saves: 5, sends: 1, format: 'tired', publishedAt: '2026-08-05' }],
@@ -181,7 +182,11 @@ t('SCHEDULE fires for an unscheduled post planned inside 28 days, and machine mo
   assert(done.action !== 'SCHEDULE', `a scheduled post needs no SCHEDULE, got ${done.action}`);
 });
 
+// Ten posts, not five: since src/evidence.mjs the kill rule also has to rule out luck, and
+// three posts against two never can. The gate got stricter; the "tired" rows are unchanged.
 const tiredRows = () => ({
+  ...Object.fromEntries([70, 75, 85, 88, 92].map((saves, i) => [11 + i,
+    { post: 11 + i, reach: 1000, saves, sends: 30, format: 'good', publishedAt: `2026-07-0${i + 1}` }])),
   1: { post: 1, reach: 1000, saves: 90, sends: 40, format: 'good', publishedAt: '2026-08-01' },
   2: { post: 2, reach: 1000, saves: 80, sends: 35, format: 'good', publishedAt: '2026-08-03' },
   3: { post: 3, reach: 1000, saves: 5, sends: 1, format: 'tired', publishedAt: '2026-08-05' },
@@ -199,7 +204,7 @@ t('HOLD no longer blocks RETIRE_FORMAT', () => {
 t('a post missing saves or reach is unscored, not a miss', () => {
   const s = performanceSignal({ posts: { ...tiredRows(), 6: { post: 6, reach: 1000, format: 'tired', publishedAt: '2026-08-11' },
     7: { post: 7, saves: 50, format: 'good', publishedAt: '2026-08-12' } } }, noSpec);
-  assert(s.ready && s.n === 5 && s.unscored === 2, `unscored accounting wrong: ${JSON.stringify(s)}`);
+  assert(s.ready && s.n === 10 && s.unscored === 2, `unscored accounting wrong: ${JSON.stringify(s)}`);
   const few = performanceSignal({ posts: { 1: { post: 1, reach: 100, saves: 5 }, 2: { post: 2, reach: 100 }, 3: { post: 3, saves: 4 } } }, noSpec);
   assert(!few.ready && few.n === 1 && few.unscored === 2, 'unscored posts must not count toward the 3-post minimum');
   const gap = performanceSignal({ posts: { ...tiredRows(), 4: { post: 4, format: 'tired', publishedAt: '2026-08-07' }, 5: { post: 5, format: 'tired', publishedAt: '2026-08-09' } } }, noSpec);
@@ -211,7 +216,7 @@ t('3 scored misses retire a format, 2 do not', () => {
   const rec = performanceSignal({ posts: { ...tiredRows(), 5: { post: 5, reach: 1000, saves: 95, sends: 45, format: 'tired', publishedAt: '2026-08-09' } } }, noSpec);
   assert(!rec.retire.includes('tired'), 'a recovery on the third post must not retire');
   const r = tiredRows();
-  const two = performanceSignal({ posts: { 1: r[1], 2: r[2], 3: r[3], 4: r[4], 6: { post: 6, reach: 1000, saves: 60, sends: 20, format: 'good', publishedAt: '2026-08-10' } } }, noSpec);
+  const two = performanceSignal({ posts: { ...(({ 5: _, ...rest }) => rest)(r), 6: { post: 6, reach: 1000, saves: 60, sends: 20, format: 'good', publishedAt: '2026-08-10' } } }, noSpec);
   assert(!two.retire.includes('tired'), '2 misses must not retire');
 });
 

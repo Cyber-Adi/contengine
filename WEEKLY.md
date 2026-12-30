@@ -61,15 +61,17 @@ Open its `CHECK-FIRST.txt`. If you can't confirm the citation in a minute, skip 
 
 The tap lists which posts are due, each one a week after it went live, never sooner.
 **Fastest:** paste `docs/META-INSIGHTS-AGENT.md` to a Claude agent with Claude in Chrome. It
-only reads Insights and prints the exact commands. Or read them yourself and run:
+only reads Insights and prints one line per post for `private/results.csv`. Or send Claude a
+screenshot of each post's insights. Then:
 
 ```bash
-node tools/log-post.mjs 32 --reach 1240 --saves 41 --sends 18
+npm run loop
 ```
 
-The score is saves plus weighted sends per reach. `--slide3` (slide-3 reach / slide-1 reach)
-is optional: Instagram's per-slide reach isn't reliably available. A missing number is left
-blank, never guessed. Likes aren't collected; they don't predict anything you care about.
+It logs what changed in `private/LESSONS.md` and names the next post. **"Can't tell" is a
+normal answer**, and it means change nothing because of these numbers.
+
+A missing number is left blank, never guessed. Column guide: `docs/CLOSING-THE-LOOP.md`.
 
 ### 4 · Read the tap's last lines (1 minute)
 
@@ -82,7 +84,7 @@ If it asks you something, answer it now. Don't let it carry silently to next wee
 The tap prints this reminder itself. Open the month's posts side by side and ask:
 
 - Does this look like **one account**? The gates can't answer that.
-- Which **angle** and **format** won? Not which topic.
+- Did any **angle** or **format** win in `npm run loop`? "Can't tell" counts as no.
 - Anything underperform three posts running? The loop will say `RETIRE_FORMAT`.
 - Does the latest **📡 Trend Radar** section contradict an angle in `gtm.json`?
 - Would **you** follow this account? If not, what's missing?
@@ -91,7 +93,7 @@ The tap prints this reminder itself. Open the month's posts side by side and ask
 
 ## One-time setup (do once, then never again)
 
-- **@getfond must be a Professional account** (Settings → Account type → Creator or
+- **The fond account (`fond._.appboss`) must be a Professional account** (Settings → Account type → Creator or
   Business; free). Personal accounts can't schedule and have no Insights, so steps 2
   and 3 both depend on it.
 - If Business Suite asks you to link a Facebook Page, you can skip it and schedule in
@@ -106,6 +108,8 @@ The tap prints this reminder itself. Open the month's posts side by side and ask
 |---|---|
 | `FIX_SPEC` | A post renders fine but its spec is malformed (e.g. empty diagram panels). Machine job — Claude Code handles it in step 1. |
 | `HOLD` | Six or more posts are ready and unscheduled. The machine stops building until you schedule. That's deliberate. |
+| `REFRESH_SCHEDULE` | Planned dates have passed, so the daily run has stopped. Run `npm run tap`, then check the "weekly tap" workflow on GitHub is enabled: GitHub switches it off after 60 quiet days in a public repo. |
+| `APPLY_LESSON` | A test finished. Do what it says, then mark it `done` in `state/experiments.json`. |
 | `HARVEST` | New-idea fuel is stale. Friday's Trend Radar posts a JSON block in Notion; paste it into `state/freshness.json`. |
 | `REQUEST_BRIEFS` | Copy exists outside this folder. `specs/COVERAGE.md` names the six files. Copy them into `briefs/` once. |
 | A gate started failing | Claude Code must say whether the **gate got stricter** or the **output got worse** before touching either. |

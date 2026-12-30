@@ -8,14 +8,19 @@
 //   node tools/log-post.mjs 49 --reach 1240 --saves 41 --sends 18
 //   node tools/log-post.mjs 49 --reach 1240 --saves 41 --sends 18 --profile 22 --follows 6
 //
+// This writes state/performance.json, which is COMMITTED. While the repo is public, put
+// reach, saves and follows in private/results.csv instead (docs/CLOSING-THE-LOOP.md) and use
+// this command for publish dates only.
+//
 // --slide3 is OPTIONAL: Instagram's per-slide reach is unconfirmed. If you can read it,
 // it is (slide 3 reach / slide 1 reach). Any metric you omit is stored as absent, never 0.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ROOT } from './../src/tokens.mjs';
-import { STATE_DIR, loadPerformance, savePerformance, reconcile, loadLedger, saveLedger } from './../src/state.mjs';
+import { STATE_DIR, loadPerformanceFile, savePerformance, reconcile, loadLedger, saveLedger } from './../src/state.mjs';
 import { loadSchedule, saveSchedule, markScheduled } from './../src/schedule.mjs';
+import { rowKey, PLATFORMS } from './../src/results.mjs';
 
 const argv = process.argv.slice(2);
 
@@ -64,7 +69,7 @@ if (argv.includes('--scheduled-all') || argv.includes('--scheduled')) {
 
 const n = argv[0];
 if (!n || n.startsWith('--')) {
-  console.error('usage: node tools/log-post.mjs <postNumber> [--published [--date YYYY-MM-DD]] [--reach N --saves N --sends N --profile N --follows N] [--slide3 0.42, optional] [--platform instagram|tiktok]\n   or: node tools/log-post.mjs --scheduled-all   (marks planned NOW-window posts, next 28 days, on their persisted dates)\n   or: node tools/log-post.mjs --scheduled 9,43,58');
+  console.error('usage: node tools/log-post.mjs <postNumber> [--published [--date YYYY-MM-DD]] [--reach N --saves N --sends N --profile N --follows N] [--views N] [--slide3 0.42, optional] [--platform instagram|tiktok]\n   or: node tools/log-post.mjs --scheduled-all   (marks planned NOW-window posts, next 28 days, on their persisted dates)\n   or: node tools/log-post.mjs --scheduled 9,43,58');
   process.exit(2);
 }
 const flag = (name) => {
@@ -79,9 +84,13 @@ const num = (name) => {
   return Number.isFinite(x) && x >= 0 ? x : undefined;   // a negative count is a typo, not data
 };
 
-const perf = loadPerformance();
+const platform = flag('platform') || 'instagram';
+if (!PLATFORMS.includes(platform)) { console.error(`--platform must be ${PLATFORMS.join(' or ')}`); process.exit(2); }
+// One row per platform: a TikTok read used to overwrite the same post's Instagram numbers.
+const key = rowKey({ post: Number(n), platform });
+const perf = loadPerformanceFile();
 perf.posts ||= {};
-const row = perf.posts[n] || { post: Number(n) };
+const row = perf.posts[key] || { post: Number(n) };
 
 let specMeta = {};
 try {
@@ -99,27 +108,30 @@ if (flag('date') && !/^\d{4}-\d{2}-\d{2}$/.test(flag('date'))) {
 if (argv.includes('--published') || flag('date') || !row.publishedAt) {
   row.publishedAt = flag('date') || row.publishedAt || new Date().toISOString().slice(0, 10);
 }
-row.platform = flag('platform') || row.platform || 'instagram';
+row.platform = platform;
 for (const [k, v] of Object.entries({
-  reach: num('reach'), saves: num('saves'), sends: num('sends'),
+  views: num('views'), reach: num('reach'), saves: num('saves'), sends: num('sends'),
   profileVisits: num('profile'), follows: num('follows'), swipeToSlide3: num('slide3'),
 })) if (v !== undefined && !Number.isNaN(v)) row[k] = v;
 
-perf.posts[n] = { ...specMeta, ...row };
+perf.posts[key] = { ...specMeta, ...row };
 savePerformance(perf);
 
 // A measured post moves to 'measured'; a published one to 'published'. The ledger
-// cannot observe either from the filesystem, so this is the only thing that sets them.
+// cannot observe either from the filesystem, so this and results.csv are what set them.
+// The ledger tracks the Instagram queue; a TikTok row leaves it alone.
 const ledger = reconcile(loadLedger());
 const lp = ledger.posts[String(n)] || { post: Number(n), stage: 'gap' };
-lp.stage = row.reach > 0 ? 'measured' : 'published';
-ledger.posts[String(n)] = lp;
-saveLedger(ledger);
+if (platform === 'instagram') {
+  lp.stage = row.reach > 0 ? 'measured' : 'published';
+  ledger.posts[String(n)] = lp;
+  saveLedger(ledger);
+}
 
-const have = ['reach', 'saves', 'sends', 'swipeToSlide3'].filter((k) => perf.posts[n][k] !== undefined);
-console.log(`post-${n} -> ${lp.stage}${row.publishedAt ? `  (published ${row.publishedAt})` : ''}`);
-console.log(`  logged: ${have.length ? have.map((k) => `${k}=${perf.posts[n][k]}`).join('  ') : 'nothing yet — publish date only'}`);
+const have = ['views', 'reach', 'saves', 'sends', 'swipeToSlide3'].filter((k) => perf.posts[key][k] !== undefined);
+console.log(`post-${n} on ${platform} -> ${row.reach > 0 || row.views > 0 ? 'measured' : 'published'}${row.publishedAt ? `  (published ${row.publishedAt})` : ''}`);
+console.log(`  logged: ${have.length ? have.map((k) => `${k}=${perf.posts[key][k]}`).join('  ') : 'nothing yet — publish date only'}`);
 const measured = Object.values(perf.posts).filter((p) => p.reach > 0).length;
 console.log(measured < 3
   ? `  ${measured}/3 measured. Below 3 there is no signal, only anecdote.`
-  : `  ${measured} measured — the loop's feedback edge is live. Run npm run decide.`);
+  : `  ${measured} measured. Run npm run loop.`);
