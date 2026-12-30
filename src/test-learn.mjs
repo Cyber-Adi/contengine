@@ -44,14 +44,22 @@ test('unscored posts are ignored', () => {
   assert(w.scored === 3 && !w.byPillar.Z, 'unscored dropped');
 });
 
-test('shrinkage keeps a 1-post segment near 1', () => {
+test('one post never moves its segment, however good it was', () => {
   fresh();
-  [1, 2, 3, 4].forEach((n) => add(n, { pillar: 'P', format: 'f', angle: 'a', saves: 20 }));
-  add(5, { pillar: 'Solo', format: 'f', angle: 'a', saves: 200 });
+  for (let i = 1; i <= 9; i++) add(i, { pillar: 'P', format: 'f', angle: 'a', saves: 20 + i });
+  add(10, { pillar: 'Solo', format: 'f', angle: 'a', saves: 400 });
+  const w = learnedWeights(perf, specFor, gtm);
+  assert(w.byPillar.Solo.lift === 1 && w.byPillar.Solo.verdict === 'cant-tell', `lift ${w.byPillar.Solo.lift}`);
+});
+
+test('shrinkage keeps a small clear winner near 1', () => {
+  fresh();
+  for (let n = 1; n <= 8; n++) add(n, { pillar: 'P', format: 'f', angle: 'a', saves: 20 });
+  [9, 10, 11].forEach((n) => add(n, { pillar: 'Few', format: 'f', angle: 'a', saves: 200 }));
   const w = learnedWeights(perf, specFor, gtm);
   const raw = 10;
-  assert(w.byPillar.Solo.n === 1, 'n');
-  assert(w.byPillar.Solo.lift > 1 && w.byPillar.Solo.lift < 1 + (raw - 1) * (1 / (1 + SHRINK_K)) + 1e-9, `lift ${w.byPillar.Solo.lift}`);
+  assert(w.byPillar.Few.n === 3, 'n');
+  assert(w.byPillar.Few.lift > 1 && w.byPillar.Few.lift <= 1 + (raw - 1) * (3 / (3 + SHRINK_K)) + 1e-9, `lift ${w.byPillar.Few.lift}`);
 });
 
 test('clearly better pillar gets lift > 1 and rankAdjust > 1; worse < 1', () => {

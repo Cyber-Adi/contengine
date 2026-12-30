@@ -10,10 +10,14 @@
 // so a 1-post segment keeps only 1/4 of its raw deviation and needs about 9
 // posts to carry 75%. Below MIN_SCORED scored posts every lift is exactly 1.
 //
+// A segment also has to pass src/evidence.mjs against every other post. If the answer
+// is "can't tell", its lift is exactly 1: thin data never moves the queue.
+//
 // rankAdjust only nudges ordering of the NOT-yet-scheduled queue. It is a
 // multiplier in [0.8, 1.25]; callers must still honour exclusions, scheduled
 // posts and near-duplicate spacing. It is never a gate.
 import { formatOf } from './decide.mjs';
+import { compare, exposureOf, actionsOf, isScored, platformOf } from './evidence.mjs';
 
 export const MIN_SCORED = 3;
 export const SHRINK_K = 3;
@@ -32,38 +36,41 @@ const r4 = (x) => Number(x.toFixed(4));
 const angleOf = (row, spec) => (spec && spec.gtmAngle) || row.angle || 'unspecified';
 const pillarOf = (row, spec) => (spec && spec.pillar) || row.pillar || 'unspecified';
 
-/** Scored rows, sorted by post number for determinism. */
-export function scoredRows(performance, specFor, gtm) {
+/** Scored rows for ONE platform (reach and TikTok views are different things), in a fixed order. */
+export function scoredRows(performance, specFor, gtm, platform = 'instagram') {
   const w = gtm.organicMetrics.sendWeight;
   return Object.values((performance && performance.posts) || {})
-    .filter((p) => p && p.reach > 0 && Number.isFinite(p.saves))
+    .filter((p) => isScored(p) && platformOf(p) === platform)
     .map((p) => {
-      const spec = specFor(p.post) || null;
-      const savesPerReach = p.saves / p.reach;
-      const sendsPerReach = (Number.isFinite(p.sends) ? p.sends : 0) / p.reach;
+      const spec = (p.post && specFor(p.post)) || null;
+      const seen = exposureOf(p);
+      const savesPerReach = p.saves / seen;
+      const sendsPerReach = (Number.isFinite(p.sends) ? p.sends : 0) / seen;
       return {
-        post: p.post, publishedAt: p.publishedAt || '',
+        post: p.post ?? null, title: p.title || (spec && spec.title) || '', publishedAt: p.publishedAt || '',
+        exposure: seen, actions: actionsOf(p),
         savesPerReach, sendsPerReach, score: savesPerReach + w * sendsPerReach,
         pillar: pillarOf(p, spec), format: formatOf(p, spec), angle: angleOf(p, spec),
       };
     })
-    .sort((a, b) => a.post - b.post);
+    .sort((a, b) => (a.post ?? Infinity) - (b.post ?? Infinity) || a.publishedAt.localeCompare(b.publishedAt) || a.title.localeCompare(b.title));
 }
 
 function segment(rows, key, med, neutral) {
   const groups = new Map();
   for (const r of rows) {
     if (!groups.has(r[key])) groups.set(r[key], []);
-    groups.get(r[key]).push(r.score);
+    groups.get(r[key]).push(r);
   }
   const out = {};
   for (const name of [...groups.keys()].sort()) {
-    const scores = groups.get(name);
-    const n = scores.length;
-    const m = mean(scores);
-    if (neutral || !med) { out[name] = { n, meanScore: r4(m), lift: 1 }; continue; }
+    const mine = groups.get(name);
+    const n = mine.length;
+    const m = mean(mine.map((r) => r.score));
+    const { verdict, why } = compare(mine, rows.filter((r) => r[key] !== name));
+    if (neutral || !med || verdict === 'cant-tell') { out[name] = { n, meanScore: r4(m), lift: 1, verdict: 'cant-tell', why }; continue; }
     const lift = (n * (m / med) + SHRINK_K) / (n + SHRINK_K);
-    out[name] = { n, meanScore: r4(m), lift: r4(lift) };
+    out[name] = { n, meanScore: r4(m), lift: r4(lift), verdict, why };
   }
   return out;
 }

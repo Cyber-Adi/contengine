@@ -23,6 +23,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './tokens.mjs';
 import { validateSpec } from './validate.mjs';
+import { compare, exposureOf, actionsOf, isScored, platformOf } from './evidence.mjs';
+import { loadExperiments, judgeExperiment } from './experiment.mjs';
 
 /** A post can pass all six image gates and still be schema-invalid (post-31 shipped
  *  empty split-compare panels exactly this way). "Publishable" must mean both. */
@@ -71,21 +73,28 @@ const med = (xs) => {
  * nor breaks a run of misses. Missing sends count as zero. Swipe-through to
  * slide 3 is optional (per-slide reach is unconfirmed in Instagram Insights)
  * and never enters the score.
+ *
+ * Three scored posts is the floor, not the bar. `best` and `retire` also have to pass
+ * src/evidence.mjs; when nothing does, `clear` is false and the honest answer is
+ * "can't tell". This makes retiring a format HARDER than it was, on purpose: at small
+ * reach the old rule fired on luck.
  */
 export function performanceSignal(perf = loadPerformance(), { specFor = readSpec } = {}) {
-  const all = Object.values(perf.posts || {});
+  const all = Object.values(perf.posts || {}).filter((p) => platformOf(p) === 'instagram');
   const w = gtm.organicMetrics.sendWeight;
   const scoredRows = all
-    .filter((p) => p.reach > 0 && Number.isFinite(p.saves))
+    .filter(isScored)
     .map((p) => {
       const savesPerReach = p.saves / p.reach;
       const sendsPerReach = (Number.isFinite(p.sends) ? p.sends : 0) / p.reach;
+      const spec = p.post ? specFor(p.post) : null;
       return { ...p, savesPerReach, sendsPerReach, score: savesPerReach + w * sendsPerReach,
-        format: formatOf(p, specFor(p.post)) };
+        exposure: exposureOf(p), actions: actionsOf(p),
+        format: formatOf(p, spec), angle: (spec && spec.gtmAngle) || p.angle, pillar: (spec && spec.pillar) || p.pillar };
     });
   const unscored = all.length - scoredRows.length;
   if (scoredRows.length < 3) {
-    return { ready: false, n: scoredRows.length, unscored,
+    return { ready: false, clear: false, n: scoredRows.length, unscored,
       note: `${scoredRows.length} scored post(s)${unscored ? `, ${unscored} unscored (missing reach or saves)` : ''}. Need 3 before any claim about what works is anything but a guess.` };
   }
   const scored = scoredRows.slice().sort((a, b) => b.score - a.score);
@@ -108,14 +117,24 @@ export function performanceSignal(perf = loadPerformance(), { specFor = readSpec
       const others = scoredRows.filter((p) => p.format !== f).map((p) => p.score);
       const baseline = others.length ? med(others) : median;
       const misses = posts.map((p) => p.score < baseline);
-      return misses.length >= need && misses.slice(-need).every(Boolean);
+      return misses.length >= need && misses.slice(-need).every(Boolean)
+        && compare(posts, scoredRows.filter((p) => p.format !== f)).verdict === 'worse';
     })
     .map(([f]) => f);
+
+  // What clearly beats the rest, if anything does. One post never can (see MIN_SIDE_POSTS).
+  const best = ['pillar', 'format', 'angle'].flatMap((kind) =>
+    [...new Set(scoredRows.map((p) => p[kind]).filter(Boolean))].sort()
+      .map((name) => ({ kind, name, ...compare(scoredRows.filter((p) => p[kind] === name), scoredRows.filter((p) => p[kind] !== name)) }))
+      .filter((c) => c.verdict === 'better'));
+  const clear = best.length > 0 || retire.length > 0;
 
   const brief = (p) => ({ post: p.post, score: Number(p.score.toFixed(4)), savesPerReach: Number(p.savesPerReach.toFixed(4)),
     sendsPerReach: Number(p.sendsPerReach.toFixed(4)), angle: p.angle, format: p.format });
   return {
-    ready: true, n: scored.length, unscored, median: Number(median.toFixed(4)),
+    ready: true, clear, n: scored.length, unscored, best,
+    note: clear ? `${scored.length} posts scored, and at least one difference is too big to be luck.`
+      : `${scored.length} posts scored, reaching ${scored.reduce((a, p) => a + p.exposure, 0)} people for ${scored.reduce((a, p) => a + p.actions, 0)} saves plus sends. Can't tell what works: no difference is big enough to rule out luck.`, median: Number(median.toFixed(4)),
     top: scored.slice(0, 3).map(brief),
     bottom: scored.slice(-3).map(brief),
     retire,
@@ -148,7 +167,7 @@ export function loadSchedule() {
  * if it got "PUBLISH" it would do nothing useful and the drain would stall. The
  * tap lists human actions separately under YOUR PART.
  */
-export function decide({ ledger = reconcile(loadLedger()), perf = loadPerformance(), fresh = loadFreshness(), machineOnly = false, today = new Date(), schedule = loadSchedule(), specFor } = {}) {
+export function decide({ ledger = reconcile(loadLedger()), perf = loadPerformance(), fresh = loadFreshness(), machineOnly = false, today = new Date(), schedule = loadSchedule(), specFor, experiments = loadExperiments() } = {}) {
   const c = census(ledger);
   const signal = performanceSignal(perf, specFor ? { specFor } : undefined);
   const undrained = c.approved + c.rendered;
@@ -194,6 +213,15 @@ export function decide({ ledger = reconcile(loadLedger()), perf = loadPerformanc
   const holdAct = () => act('HOLD',
     `${unscheduled.length} post(s) ready and unscheduled, at or above the ceiling of ${READY_CEILING}. Writing more copy is the six-week queue failure moved one stage later.`,
     'Write no new specs or briefs. Schedule the ready posts (docs/META-SCHEDULING-AGENT.md); fixes, measuring, harvesting and retiring formats still run.', true);
+  // tools/ready.mjs moves passed dates forward every run, so a planned date in the past means
+  // nothing has run. Asking Adi to schedule for dates that have gone hid exactly that.
+  const todayIso = today.toISOString().slice(0, 10);
+  const passed = toSchedule.filter((p) => schedule[String(p.post)].date < todayIso);
+  if (!machineOnly && passed.length > 0) {
+    return act('REFRESH_SCHEDULE',
+      `${passed.length} planned post(s) have dates that already passed, so the schedule has not been refreshed. The daily GitHub run may be switched off.`,
+      'Run npm run tap: it moves passed dates onto the next free slots. Then check the "weekly tap" workflow on GitHub is still enabled.');
+  }
   if (!machineOnly && toSchedule.length > 0) {
     return act('SCHEDULE',
       `${toSchedule.length} post(s) pass every gate and are planned inside the next ${SCHEDULE_WINDOW_DAYS} days but are not scheduled in Meta Business Suite (${toSchedule.map((p) => `post-${p.post} ${schedule[String(p.post)].date}`).join(', ')}).`,
@@ -202,7 +230,7 @@ export function decide({ ledger = reconcile(loadLedger()), perf = loadPerformanc
   if (!machineOnly && publishable.length > 0) {
     return act('PUBLISH',
       `${publishable.length} post(s) pass every gate, carry real brief copy, and are not live. This is the exact boundary where the old pipeline terminated.`,
-      `node tools/export-post.mjs ${publishable[0].post} -> out/post-${publishable[0].post}/PUBLISH/, then post to @getfond. Manual is fine and manual is the point: the cadence has to hold for a month before automating it is anything but debugging an API instead of posting. Record publishedAt in state/performance.json the same day.`);
+      `node tools/export-post.mjs ${publishable[0].post} -> out/post-${publishable[0].post}/PUBLISH/, then post to @getfond. Manual is fine and manual is the point: the cadence has to hold for a month before automating it is anything but debugging an API instead of posting. Record the date with tools/log-post.mjs N --published --date the same day.`);
   }
 
   if (fixtures.length > 0 && c.spec === 0 && c.scripted === 0) {
@@ -214,11 +242,11 @@ export function decide({ ledger = reconcile(loadLedger()), perf = loadPerformanc
   // 3 - Published and unmeasured. Close the edge that makes this a loop.
   const lagCutoff = new Date(today.getTime() - MEASURE_LAG_DAYS * 864e5).toISOString().slice(0, 10);
   const measurable = Object.values(perf.posts || {})
-    .filter((p) => p.publishedAt && p.publishedAt <= lagCutoff && !(p.reach > 0));
+    .filter((p) => p.publishedAt && p.publishedAt <= lagCutoff && !isScored(p));
   if (!machineOnly && measurable.length > 0) {
     return act('MEASURE',
       `${measurable.length} post(s) live for over a week with no insights recorded. Until this runs, every claim about what works on this account is a guess.`,
-      `Record reach, saves and sends (slide-3 swipe-through is optional) for post ${measurable.map((p) => p.post).join(', ')} into state/performance.json. docs/META-INSIGHTS-AGENT.md has a read-only agent that prints the log-post lines. Manual entry from the app is acceptable and takes two minutes; the Insights API is a convenience, not a prerequisite.`);
+      `Add saves, shares and reach (views on TikTok) for ${measurable.map((p) => `${p.post ? `post-${p.post}` : p.title} on ${platformOf(p)}`).join(', ')} to private/results.csv, then npm run loop. docs/CLOSING-THE-LOOP.md says how to read them.`);
   }
 
   // 4 - Specs exist and have not rendered. Cheapest possible throughput.
@@ -235,10 +263,19 @@ export function decide({ ledger = reconcile(loadLedger()), perf = loadPerformanc
       `Convert the next batch to specs/post-N.json. Copy verbatim, provenance set honestly, PantryPal to fond as a mechanical substitution only. Never write a line to fill a hole - flag it.`);
   }
 
+  // 5b - A test finished and nobody acted on it. The answer outranks any new idea.
+  for (const exp of experiments.filter((e) => e.status === 'running')) {
+    const j = judgeExperiment(exp, perf);
+    if (['not-started', 'collecting'].includes(j.verdict)) continue;
+    return act('APPLY_LESSON',
+      `The test "${exp.question}" is finished: ${j.verdict}. ${j.why}`,
+      `${exp.then[j.verdict]} Run npm run loop to log it, then set the test's status to "done" in state/experiments.json.`);
+  }
+
   // 6 - A retired format is still in rotation.
   if (signal.ready && signal.retire.length) {
     return act('RETIRE_FORMAT',
-      `Format(s) ${signal.retire.join(', ')} underperformed the account median ${gtm.organicMetrics.killCriterion.consecutiveMisses} posts running. GTM kill criterion fires.`,
+      `Format(s) ${signal.retire.join(', ')} underperformed the account median ${gtm.organicMetrics.killCriterion.consecutiveMisses} posts running, by more than luck explains. GTM kill criterion fires.`,
       `Redesign or retire ${signal.retire.join(', ')} before any new post uses it.`);
   }
 
@@ -268,7 +305,7 @@ export function decide({ ledger = reconcile(loadLedger()), perf = loadPerformanc
   }
   return act('GENERATE',
     'Every existing post is drained, measured and current. New copy is finally the highest-value action.',
-    `Generate one concept. It must pass src/entropy.mjs judge() - which requires citing a live observation from state/freshness.json - and must use an angle from gtm.json. ${signal.ready ? `Measured signal says top angle is "${signal.top[0]?.angle}".` : signal.note}`);
+    `Generate one concept. It must pass src/entropy.mjs judge() - which requires citing a live observation from state/freshness.json - and must use an angle from gtm.json. ${signal.clear && signal.best.length ? `Clearly ahead: ${signal.best.map((b) => `${b.kind} "${b.name}"`).join(', ')}.` : signal.note}`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -276,7 +313,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const bar = (n, w = 28) => '#'.repeat(Math.min(w, n)) + (n > w ? `+${n - w}` : '');
   console.log('\n  STATE');
   for (const [k, v] of Object.entries(d.census)) if (v) console.log(`    ${k.padEnd(10)} ${String(v).padStart(3)}  ${bar(v)}`);
-  console.log(`\n  SIGNAL\n    ${d.signal.ready ? `median ${d.signal.median}, top angle "${d.signal.top[0]?.angle}"` : d.signal.note}`);
+  console.log(`\n  SIGNAL\n    ${d.signal.note}`);
   console.log(`\n  NEXT ACTION  ->  ${d.action}${d.blocked ? '   [BLOCKED ON ADI]' : ''}`);
   console.log(`    why:  ${d.why}`);
   console.log(`    do:   ${d.what}\n`);

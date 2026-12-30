@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './tokens.mjs';
+import { loadResults } from './results.mjs';
 
 /** Post numbers at or above this are test fixtures, not real posts. tools/test_gates.py
  *  writes post-9000/9002; without this they land in the ledger and inflate the census the
@@ -57,7 +58,15 @@ const writeJson = (p, v) => {
 
 export const loadLedger = () => readJson(LEDGER, { updatedAt: null, posts: {} });
 export const saveLedger = (l) => writeJson(LEDGER, { ...l, updatedAt: new Date().toISOString() });
-export const loadPerformance = () => readJson(PERF, { updatedAt: null, source: null, posts: {} });
+/** state/performance.json alone. Only a writer should use this, so private rows are never saved into it. */
+export const loadPerformanceFile = () => readJson(PERF, { updatedAt: null, source: null, posts: {} });
+/** What every reader wants: the committed file with private/results.csv laid over it. */
+export function loadPerformance() {
+  const file = loadPerformanceFile();
+  const posts = { ...(file.posts || {}) };
+  for (const [k, row] of Object.entries(loadResults())) posts[k] = { ...posts[k], ...row };
+  return { ...file, posts };
+}
 export const savePerformance = (p) => writeJson(PERF, { ...p, updatedAt: new Date().toISOString() });
 export const loadFreshness = () => readJson(FRESH, { updatedAt: null, items: [] });
 export const saveFreshness = (f) => writeJson(FRESH, { ...f, updatedAt: new Date().toISOString() });
@@ -117,7 +126,11 @@ export function reconcile(ledger = loadLedger()) {
   // otherwise a stale ledger entry claims a post is measured while the data that
   // would prove it is gone, and the census reports momentum that does not exist.
   // Filesystem truth beats remembered truth here exactly as it does above.
-  const perf = readJson(path.join(STATE_DIR, 'performance.json'), { posts: {} });
+  const perf = loadPerformance();
+  // A row in results.csv is proof a post went out, so it advances the ledger by itself.
+  for (const [k, row] of Object.entries(perf.posts)) {
+    if (posts[k] && row.publishedAt) bump(k, row.reach > 0 ? 'measured' : 'published');
+  }
   for (const [k, p] of Object.entries(posts)) {
     const row = (perf.posts || {})[k];
     if (p.stage === 'measured' && !(row && row.reach > 0)) p.stage = row?.publishedAt ? 'published' : 'approved';
